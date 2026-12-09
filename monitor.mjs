@@ -149,6 +149,7 @@ async function main() {
 
   const fresh = []; // { src, item }
   const seeded = [];
+  const report = []; // строки для тестового сообщения
 
   for (const src of SOURCES) {
     let items;
@@ -156,9 +157,11 @@ async function main() {
       items = await fetchSource(src);
     } catch (e) {
       console.warn(`[${src.name}] ошибка загрузки: ${e.message}`);
+      report.push(`${src.name}: ошибка (${e.message})`);
       continue;
     }
     console.log(`[${src.name}] получено ${items.length}`);
+    report.push(`${src.name}: ${items.length} вакансий на странице`);
     if (items.length === 0) continue;
 
     const known = state[src.id];
@@ -174,11 +177,19 @@ async function main() {
 
   console.log(`Новых: ${fresh.length}`);
 
+  const testText =
+    `🔔 <b>Тестовое сообщение: бот работает.</b>\n` +
+    escapeHtml(report.join('\n')) +
+    `\nНовых вакансий: ${fresh.length}`;
+
   if (dryRun) {
     for (const { src, item } of fresh) console.log(`• [${src.name}] ${item.title} ${item.extra}\n  ${item.link}`);
     if (seeded.length) console.log(`Первый запуск, запомнено бы: ${seeded.join(', ')}`);
+    if (process.env.TEST_MESSAGE === 'true') console.log(`\nТестовое сообщение:\n${testText}`);
     return;
   }
+
+  if (process.env.TEST_MESSAGE === 'true') await sendTelegram(token, chatId, testText);
 
   if (seeded.length) {
     await sendTelegram(

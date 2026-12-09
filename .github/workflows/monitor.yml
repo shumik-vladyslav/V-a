@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '*/30 * * * *' # каждые 30 минут (GitHub может запускать с задержкой)
   workflow_dispatch: # кнопка «Run workflow» для ручного запуска
+    inputs:
+      test:
+        description: 'Прислать тестовое сообщение в Telegram'
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -27,6 +32,7 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TEST_MESSAGE: ${{ inputs.test }}
         run: node monitor.mjs
 
       - name: Save seen jobs
