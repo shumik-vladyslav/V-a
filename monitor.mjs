@@ -34,9 +34,12 @@ const SOURCES = [
     name: 'LinkedIn',
     type: 'linkedin',
     // Тот же поиск, что и по вашей ссылке: Angular, geoId 91000007, за 24 часа, фильтр по зарплате.
+    // f_WT=2 (Remote) LinkedIn без входа в аккаунт игнорирует, поэтому каждую новую вакансию
+    // дополнительно проверяем по тексту описания (remoteOnly).
+    remoteOnly: true,
     url:
       'https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search' +
-      '?keywords=Angular&geoId=91000007&f_TPR=r86400&f_SAL=f_SA_id_225001%3A272001&start=0',
+      '?keywords=Angular&geoId=91000007&f_TPR=r86400&f_SAL=f_SA_id_225001%3A272001&f_WT=2&start=0',
   },
 ];
 
@@ -109,6 +112,30 @@ async function fetchSource(src) {
   return src.type === 'linkedin' ? parseLinkedIn(body) : parseRss(body);
 }
 
+// ---------- Проверка «удалёнка или нет» по тексту вакансии LinkedIn ----------
+const STRONG_REMOTE =
+  /(fully|100\s?%|full|completely|entirely|remote[- ]only)[\s-]*remote|remote[- ](first|only)|work from anywhere|t[ée]l[ée]travail (complet|total|[àa] 100)|100\s?% t[ée]l[ée]travail|full t[ée]l[ée]travail|vollst[äa]ndig remote|100\s?% (zdalnie|zdalna)/;
+const WEAK_REMOTE = /\bremote\b|t[ée]l[ée]travail|homeoffice|home office|zdaln/;
+const NOT_REMOTE =
+  /\bhybrid\b|hybride|on-?site\b|in the office|days? (per|a) week (in|at) (the |our )?office|pr[ée]sentiel|vor ort/;
+
+function classifyRemote(title, description) {
+  const text = `${title}\n${description}`.toLowerCase();
+  if (STRONG_REMOTE.test(text)) return true;
+  return WEAK_REMOTE.test(text) && !NOT_REMOTE.test(text);
+}
+
+async function isRemoteLinkedIn(item) {
+  const html = await fetchText(`https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/${item.id}`);
+  const markup = pick(html, /class="show-more-less-html__markup[^"]*"[^>]*>([\s\S]*?)<\/div>/);
+  if (!markup) {
+    // Разметка LinkedIn изменилась: лучше прислать лишнее, чем молча пропустить.
+    console.warn(`[LinkedIn] не нашёл описание вакансии ${item.id}, отправляю без проверки`);
+    return true;
+  }
+  return classifyRemote(item.title, stripTags(markup));
+}
+
 // ---------- Telegram ----------
 async function sendTelegram(token, chatId, text) {
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -175,6 +202,32 @@ async function main() {
     for (const item of items) if (!knownSet.has(item.id)) fresh.push({ src, item });
   }
 
+  // Для источников с remoteOnly открываем каждую новую вакансию и проверяем, удалённая ли она.
+  // Не удалённые запоминаем молча. Если LinkedIn не ответил, вакансия проверится в следующий запуск.
+  const notRemote = [];
+  {
+    const passed = [];
+    let blocked = false;
+    for (const f of fresh) {
+      if (!f.src.remoteOnly) {
+        passed.push(f);
+        continue;
+      }
+      if (blocked) continue;
+      try {
+        if (await isRemoteLinkedIn(f.item)) passed.push(f);
+        else notRemote.push(f);
+      } catch (e) {
+        console.warn(`[${f.src.name}] не удалось проверить ${f.item.id}: ${e.message}. Повторю в следующий раз.`);
+        blocked = true; // после отказа не дёргаем LinkedIn дальше в этом запуске
+      }
+      await sleep(1500);
+    }
+    fresh.length = 0;
+    fresh.push(...passed);
+  }
+  if (notRemote.length) console.log(`Пропущено не удалённых: ${notRemote.length}`);
+
   console.log(`Новых: ${fresh.length}`);
 
   const testText =
@@ -184,12 +237,15 @@ async function main() {
 
   if (dryRun) {
     for (const { src, item } of fresh) console.log(`• [${src.name}] ${item.title} ${item.extra}\n  ${item.link}`);
+    for (const { src, item } of notRemote) console.log(`  (не remote) [${src.name}] ${item.title} ${item.extra}`);
     if (seeded.length) console.log(`Первый запуск, запомнено бы: ${seeded.join(', ')}`);
     if (process.env.TEST_MESSAGE === 'true') console.log(`\nТестовое сообщение:\n${testText}`);
     return;
   }
 
   if (process.env.TEST_MESSAGE === 'true') await sendTelegram(token, chatId, testText);
+
+  for (const { src, item } of notRemote) state[src.id].push(item.id);
 
   if (seeded.length) {
     await sendTelegram(
