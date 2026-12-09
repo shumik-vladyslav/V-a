@@ -21,7 +21,7 @@ const SOURCES = [
     id: 'dou',
     name: 'DOU',
     type: 'rss',
-    url: 'https://jobs.dou.ua/vacancies/feeds/?search=angular',
+    url: 'https://jobs.dou.ua/vacancies/feeds/?remote&search=angular', // только удалённые
   },
   {
     id: 'djinni',
